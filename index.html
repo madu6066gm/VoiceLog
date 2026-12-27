@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#2f5d62">
+<title>GK Voice Log</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<style>
+:root{--bg:#f6f4ef;--card:#fff;--ink:#1f2a2c;--mute:#667376;--accent:#2f5d62;--line:#e3e0d8;--rec:#c8493b}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.45 -apple-system,system-ui,Segoe UI,Roboto,sans-serif}
+header{position:sticky;top:0;z-index:5;background:var(--accent);color:#fff;padding:calc(12px + env(safe-area-inset-top)) 16px 12px;display:flex;align-items:center;justify-content:space-between}
+header h1{font-size:19px;margin:0}
+#more{background:rgba(255,255,255,.18);color:#fff;border:0;border-radius:10px;padding:8px 14px;font-size:15px;font-weight:600}
+main{max-width:640px;margin:0 auto;padding:14px 14px calc(24px + env(safe-area-inset-bottom))}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+.recwrap{text-align:center;padding:22px 0 8px}
+#recbtn{width:160px;height:160px;border-radius:50%;border:0;background:var(--rec);color:#fff;font-size:19px;font-weight:700;box-shadow:0 6px 18px rgba(200,73,59,.35)}
+#recbtn.live{animation:pulse 1.2s infinite;background:#8f2f25}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(200,73,59,.5)}100%{box-shadow:0 0 0 28px rgba(200,73,59,0)}}
+.timer{font-size:28px;font-variant-numeric:tabular-nums;margin-top:12px;min-height:38px}
+.mute{color:var(--mute);font-size:14px}
+.clip audio{width:100%;margin:8px 0}
+.clip textarea{width:100%;min-height:60px;padding:10px;border:1px solid var(--line);border-radius:10px;font:inherit;font-size:16px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between}
+.link{background:none;border:0;color:var(--mute);font-size:14px;padding:6px 0}
+.link.warn{color:var(--rec);font-weight:600}
+.btn{background:var(--accent);color:#fff;border:0;border-radius:10px;padding:12px 16px;font-size:16px;font-weight:600}
+.btn.ghost{background:#fff;color:var(--accent);border:1px solid var(--accent)}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+.chip{border:1px solid var(--line);background:#fff;border-radius:999px;padding:9px 14px;font-size:15px;color:var(--ink)}
+.chip.on{background:var(--accent);border-color:var(--accent);color:#fff}
+input[type=text],input[type=date],select{width:100%;padding:10px;border:1px solid var(--line);border-radius:10px;font:inherit;font-size:16px;background:#fff}
+.overlay{position:fixed;inset:0;background:rgba(20,30,32,.5);z-index:20;display:flex;align-items:flex-end;justify-content:center}
+.sheet{background:var(--bg);width:100%;max-width:640px;max-height:92vh;overflow:auto;border-radius:18px 18px 0 0;padding:16px 16px calc(16px + env(safe-area-inset-bottom))}
+.sheet h2{font-size:18px;margin:14px 0 6px}
+.banner{background:#fbefd9;border:1px solid #efd9a8;border-radius:12px;padding:10px 12px;font-size:14px;margin-bottom:12px}
+</style>
+</head>
+<body>
+<header><h1>GK Voice Log</h1><button id="more">More</button></header>
+<main id="view"></main>
+<div id="sheetHost"></div>
+<script>
+"use strict";
+const DEMO=false;
+const $=(s,r=document)=>r.querySelector(s);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+const fmtDT=t=>new Date(t).toLocaleString([], {weekday:"short",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"});
+const fmtDur=ms=>{const s=Math.round(ms/1000);return Math.floor(s/60)+":"+String(s%60).padStart(2,"0")};
+const lsGet=(k,d)=>{try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v)}catch(e){return d}};
+const lsSet=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
+const dayKey=t=>{const d=new Date(t);return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")};
+const HEALTH=[["well","Well"],["off","A bit off"],["sick","Sick"],["recovering","Recovering"]];
+const healthLabel=k=>(HEALTH.find(h=>h[0]===k)||[0,""])[1];
+
+/* ---------- storage ---------- */
+let dbAll,dbGet,dbPut,dbDel,daysAll,dayGet,dayPut,openDB;
+if(DEMO){
+  const M={clips:new Map(),days:new Map()};
+  openDB=async()=>{};dbAll=async()=>[...M.clips.values()];dbGet=async i=>M.clips.get(i);dbPut=async c=>{M.clips.set(c.id,c)};dbDel=async i=>{M.clips.delete(i)};
+  daysAll=async()=>[...M.days.values()];dayGet=async i=>M.days.get(i);dayPut=async d=>{M.days.set(d.id,d)};
+}else{
+  let db;
+  openDB=()=>new Promise((res,rej)=>{const r=indexedDB.open("voicelog",2);
+    r.onupgradeneeded=()=>{const d=r.result;if(!d.objectStoreNames.contains("clips"))d.createObjectStore("clips",{keyPath:"id"});if(!d.objectStoreNames.contains("days"))d.createObjectStore("days",{keyPath:"id"})};
+    r.onsuccess=()=>{db=r.result;res()};r.onerror=()=>rej(r.error)});
+  const st=(m,s="clips")=>db.transaction(s,m).objectStore(s);
+  const rq=q=>new Promise((res,rej)=>{q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error)});
+  dbAll=()=>rq(st("readonly").getAll());dbGet=i=>rq(st("readonly").get(i));dbPut=c=>rq(st("readwrite").put(c));dbDel=i=>rq(st("readwrite").delete(i));
+  daysAll=()=>rq(st("readonly","days").getAll());dayGet=i=>rq(st("readonly","days").get(i));dayPut=d=>rq(st("readwrite","days").put(d));
+}
+
+/* ---------- state ---------- */
+const S={rec:null,speed:1,urls:[],shown:20,armDelete:null,focusId:null};
+const bump=()=>lsSet("since",lsGet("since",0)+1);
+
+/* ---------- recording ---------- */
+function makeWav(sec,base){
+  const sr=8000,n=Math.floor(sr*sec),buf=new ArrayBuffer(44+n*2),v=new DataView(buf);
+  const w=(o,t)=>{for(let i=0;i<t.length;i++)v.setUint8(o+i,t.charCodeAt(i))};
+  w(0,"RIFF");v.setUint32(4,36+n*2,true);w(8,"WAVEfmt ");v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,sr,true);v.setUint32(28,sr*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,"data");v.setUint32(40,n*2,true);
+  for(let i=0;i<n;i++){const t=i/sr;const f=base+60*Math.sin(2*Math.PI*1.6*t);const env=Math.max(0,Math.sin(Math.PI*((t*1.3)%1)))*Math.min(1,t*8,(sec-t)*8);v.setInt16(44+i*2,Math.sin(2*Math.PI*f*t)*env*9000,true)}
+  return new Blob([buf],{type:"audio/wav"});
+}
+function pickMime(){const c=["audio/webm;codecs=opus","audio/webm","audio/mp4","audio/ogg;codecs=opus"];if(window.MediaRecorder&&MediaRecorder.isTypeSupported){for(const m of c){if(MediaRecorder.isTypeSupported(m))return m}}return ""}
+async function saveClip(blob,start,dur){
+  const c={id:uid(),child:"GK",ts:start,durationMs:dur,mime:blob.type,blob,notes:""};
+  await dbPut(c);bump();S.focusId=c.id;await render();
+}
+async function toggleRecord(){
+  if(DEMO){await saveClip(makeWav(2.5,320),Date.now(),2500);return}
+  if(S.rec){S.rec.mr.stop();return}
+  if(!navigator.mediaDevices||!window.MediaRecorder){alert("Recording isn't supported here. Open the app from your home screen in Chrome.");return}
+  let stream;
+  try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:true}})}
+  catch(e){alert("Please allow the microphone to record.");return}
+  const mime=pickMime();const mr=mime?new MediaRecorder(stream,{mimeType:mime}):new MediaRecorder(stream);
+  const parts=[],start=Date.now();
+  mr.ondataavailable=e=>{if(e.data&&e.data.size)parts.push(e.data)};
+  mr.onstop=async()=>{stream.getTracks().forEach(t=>t.stop());clearInterval(S.rec&&S.rec.timer);const dur=Date.now()-start;S.rec=null;
+    try{await saveClip(new Blob(parts,{type:mr.mimeType||mime||"audio/webm"}),start,dur)}catch(e){alert("Could not save: "+e.message);render()}};
+  mr.start(1000);
+  S.rec={mr,timer:setInterval(()=>{const el=$("#timer");if(el)el.textContent=fmtDur(Date.now()-start);if(Date.now()-start>120000)mr.stop()},250)};
+  render();
+}
+
+/* ---------- home ---------- */
+async function render(){
+  S.urls.forEach(u=>URL.revokeObjectURL(u));S.urls=[];
+  const live=!!S.rec;
+  const clips=(await dbAll()).sort((a,b)=>b.ts-a.ts);
+  const since=lsGet("since",0);
+  const shown=clips.slice(0,S.shown);
+  $("#view").innerHTML=`
+  ${DEMO?'<div class="banner"><b>Demo with sample data.</b> The record button makes a short pretend clip here. The installed app records the real microphone and keeps everything on the phone.</div>':""}
+  ${!DEMO&&since>=5?`<div class="banner">${since} new entries since your last backup. Tap <b>More</b>, then <b>Save a backup</b>.</div>`:""}
+  <div class="card"><div class="recwrap">
+    <button id="recbtn" class="${live?"live":""}">${live?"Tap to stop":"Tap to record"}</button>
+    <div class="timer" id="timer">${live?"0:00":""}</div>
+  </div></div>
+  ${clips.length?`<div class="row" style="margin:6px 2px"><b>Recent clips</b>
+    <select id="spd" style="width:auto"><option value="1">Normal speed</option><option value="0.75">Slower</option><option value="0.5">Slowest</option></select></div>`:'<div class="card mute">Your recordings will appear here.</div>'}
+  ${shown.map(c=>{const url=URL.createObjectURL(c.blob);S.urls.push(url);return `<div class="card clip" data-id="${c.id}">
+    <div class="row"><b>${esc(fmtDT(c.ts))}</b><span class="mute">${fmtDur(c.durationMs)}</span></div>
+    <audio controls preload="metadata" src="${url}"></audio>
+    <textarea data-note="${c.id}" placeholder="Add a note (optional): what was happening, any words you heard">${esc(c.notes)}</textarea>
+    <div><button class="link ${S.armDelete===c.id?"warn":""}" data-del="${c.id}">${S.armDelete===c.id?"Tap again to delete":"Delete"}</button></div>
+  </div>`}).join("")}
+  ${clips.length>S.shown?'<button class="btn ghost" id="moreclips" style="width:100%">Show older clips</button>':""}`;
+  $("#recbtn").onclick=toggleRecord;
+  const sp=$("#spd");if(sp){sp.value=String(S.speed);sp.onchange=e=>{S.speed=parseFloat(e.target.value)}}
+  const mc=$("#moreclips");if(mc)mc.onclick=()=>{S.shown+=20;render()};
+  if(S.focusId){const t=$(`[data-note="${S.focusId}"]`);if(t){t.scrollIntoView({block:"center"});t.focus()}S.focusId=null}
+}
+document.addEventListener("change",async e=>{
+  const id=e.target.dataset&&e.target.dataset.note;if(!id)return;
+  const c=await dbGet(id);if(c){c.notes=e.target.value.trim();await dbPut(c)}
+});
+document.addEventListener("click",async e=>{
+  const d=e.target.closest("[data-del]");if(!d)return;
+  const id=d.dataset.del;
+  if(S.armDelete===id){await dbDel(id);S.armDelete=null;render()}else{S.armDelete=id;render();setTimeout(()=>{if(S.armDelete===id){S.armDelete=null;render()}},4000)}
+});
+document.addEventListener("play",e=>{if(e.target.tagName==="AUDIO")e.target.playbackRate=S.speed},true);
+
+/* ---------- more sheet ---------- */
+let sheetDay=dayKey(Date.now());
+async function openMore(){
+  const dr=(await dayGet("GK|"+sheetDay))||{health:"",fever:false,albuterol:false,note:""};
+  const isToday=sheetDay===dayKey(Date.now());
+  $("#sheetHost").innerHTML=`<div class="overlay"><div class="sheet">
+    <div class="row"><b style="font-size:19px">More</b><button class="btn ghost" id="close">Close</button></div>
+    <h2>How is GK ${isToday?"today":"on this day"}?</h2>
+    <div class="chips">${HEALTH.map(h=>`<button class="chip ${dr.health===h[0]?"on":""}" data-h="${h[0]}">${h[1]}</button>`).join("")}</div>
+    <div class="row" style="justify-content:flex-start;gap:18px"><label><input type="checkbox" id="fev" ${dr.fever?"checked":""}> Fever</label><label><input type="checkbox" id="alb" ${dr.albuterol?"checked":""}> Albuterol given</label></div>
+    <input type="text" id="dnote" placeholder="Note (optional)" value="${esc(dr.note)}" style="margin-top:8px">
+    <div class="mute" style="margin:8px 0 4px">Day (change it to fill in an earlier day)</div>
+    <input type="date" id="dday" value="${sheetDay}" max="${dayKey(Date.now())}">
+    ${DEMO?'<h2>Backup</h2><div class="mute">In the installed app you can save a full backup, restore it, and export a summary for his therapists here.</div>':`
+    <h2>Backup and sharing</h2>
+    <div class="mute">Recordings stay only on this phone. Save a backup regularly.</div>
+    <div class="row" style="justify-content:flex-start;margin-top:8px"><button class="btn" id="bk">Save a backup</button><button class="btn ghost" id="csv">Summary for therapists</button></div>
+    <div class="mute" style="margin-top:8px">Last backup: ${lsGet("last",null)?new Date(lsGet("last")).toLocaleString():"never"}</div>
+    <div class="mute" style="margin:12px 0 4px">Restore from a backup file</div><input type="file" id="imp" accept="application/json"><div class="mute" id="impmsg"></div>`}
+  </div></div>`;
+  const host=$("#sheetHost");
+  $("#close").onclick=()=>{host.innerHTML="";render()};
+  const save=async patch=>{const cur=(await dayGet("GK|"+sheetDay))||{id:"GK|"+sheetDay,child:"GK",day:sheetDay,health:"",fever:false,albuterol:false,note:""};Object.assign(cur,patch);await dayPut(cur);bump()};
+  host.querySelectorAll("[data-h]").forEach(b=>b.onclick=async()=>{await save({health:dr.health===b.dataset.h?"":b.dataset.h});openMore()});
+  $("#fev").onchange=e=>save({fever:e.target.checked});
+  $("#alb").onchange=e=>save({albuterol:e.target.checked});
+  $("#dnote").onchange=e=>save({note:e.target.value.trim()});
+  $("#dday").onchange=e=>{if(e.target.value){sheetDay=e.target.value;openMore()}};
+  if(!DEMO){$("#bk").onclick=doBackup;$("#csv").onclick=doCSV;$("#imp").onchange=doImport}
+}
+$("#more").onclick=openMore;
+
+/* ---------- backup (installed app only) ---------- */
+const b2d=b=>new Promise(r=>{const f=new FileReader();f.onload=()=>r(f.result);f.readAsDataURL(b)});
+const d2b=async u=>await (await fetch(u)).blob();
+function dl(name,blob){const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1500)}
+async function doBackup(){
+  const out=[];for(const c of await dbAll())out.push({...c,blob:await b2d(c.blob)});
+  dl("gk-voice-log-backup-"+new Date().toISOString().slice(0,10)+".json",new Blob([JSON.stringify({v:3,clips:out,days:await daysAll()})],{type:"application/json"}));
+  lsSet("last",Date.now());lsSet("since",0);openMore();
+}
+async function doImport(e){
+  const f=e.target.files[0];if(!f)return;
+  try{const j=JSON.parse(await f.text());let n=0;
+    for(const c of j.clips||[]){if(await dbGet(c.id))continue;c.blob=await d2b(c.blob);if(c.notes==null)c.notes=[(c.words||[]).join(", "),c.meaning,c.notes].filter(Boolean).join(" | ");await dbPut(c);n++}
+    for(const d of j.days||[]){if(!(await dayGet(d.id)))await dayPut(d)}
+    $("#impmsg").textContent="Imported "+n+" clip(s).";
+  }catch(err){$("#impmsg").textContent="Could not read that file: "+err.message}
+}
+async function doCSV(){
+  const dm={};(await daysAll()).forEach(d=>dm[d.id]=d);
+  const q=s=>'"'+String(s??"").replace(/"/g,'""')+'"';
+  const rows=[["date_time","duration_sec","note","health_that_day","fever","albuterol","day_note"].join(",")];
+  (await dbAll()).sort((a,b)=>a.ts-b.ts).forEach(c=>{const d=dm["GK|"+dayKey(c.ts)]||{};rows.push([new Date(c.ts).toISOString(),(c.durationMs/1000).toFixed(1),c.notes,healthLabel(d.health),d.fever?"yes":"",d.albuterol?"yes":"",d.note||""].map(q).join(","))});
+  dl("gk-voice-log-summary-"+new Date().toISOString().slice(0,10)+".csv",new Blob([rows.join("\n")],{type:"text/csv"}));
+}
+
+/* ---------- start ---------- */
+(async()=>{
+  try{await openDB()}catch(e){$("#view").innerHTML='<div class="card">Storage is unavailable in this browser mode. Open the app in a normal window.</div>';return}
+  if(DEMO){
+    const day=86400000,now=Date.now();
+    const rows=[[0,"Singsong, said 'more' and 'ball' while playing"],[1,"Soft humming on the couch"],[2,"Repeating sound while pacing in the RV, maybe 'up'"],[4,"Said 'juice' clearly at snack time"],[6,"Mumbling, tired"]];
+    for(const [i,r] of rows.entries())await dbPut({id:"d"+i,child:"GK",ts:now-r[0]*day-i*3600000,durationMs:2500,mime:"audio/wav",blob:makeWav(2.5,260+i*35),notes:r[1]});
+  }else{
+    if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});
+    if("serviceWorker" in navigator&&(location.protocol==="https:"||location.hostname==="localhost"))navigator.serviceWorker.register("sw.js").catch(()=>{});
+  }
+  render();
+})();
+</script>
+</body>
+</html>
