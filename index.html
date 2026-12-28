@@ -7,7 +7,6 @@
 <title>GK Voice Log</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
-<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <meta name="mobile-web-app-capable" content="yes">
 <style>
 :root{--bg:#f6f4ef;--card:#fff;--ink:#1f2a2c;--mute:#667376;--accent:#2f5d62;--line:#e3e0d8;--rec:#c8493b}
@@ -98,7 +97,8 @@ async function toggleRecord(){
   if(S.rec){S.rec.mr.stop();return}
   if(!navigator.mediaDevices||!window.MediaRecorder){alert("Recording isn't supported here. Open the app from your home screen in Chrome.");return}
   let stream;
-  try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:true}})}
+  try{const ns=lsGet("ns",true);
+    stream=await navigator.mediaDevices.getUserMedia({audio:ns?{echoCancellation:true,noiseSuppression:true,autoGainControl:false,channelCount:1}:{echoCancellation:false,noiseSuppression:false,autoGainControl:true,channelCount:1}})}
   catch(e){alert("Please allow the microphone to record.");return}
   const mime=pickMime();const mr=mime?new MediaRecorder(stream,{mimeType:mime}):new MediaRecorder(stream);
   const parts=[],start=Date.now();
@@ -162,6 +162,9 @@ async function openMore(){
     <input type="text" id="dnote" placeholder="Note (optional)" value="${esc(dr.note)}" style="margin-top:8px">
     <div class="mute" style="margin:8px 0 4px">Day (change it to fill in an earlier day)</div>
     <input type="date" id="dday" value="${sheetDay}" max="${dayKey(Date.now())}">
+    <h2>Recording</h2>
+    <label><input type="checkbox" id="ns" ${lsGet("ns",true)?"checked":""}> Reduce background noise</label>
+    <div class="mute" style="margin-top:4px">Helps in noisy rooms. Turn it off if GK's quiet sounds seem cut off. For the clearest clips, hold the phone about 6 inches from his face and turn off TVs and fans when you can.</div>
     ${DEMO?'<h2>Backup</h2><div class="mute">In the installed app you can save a full backup, restore it, and export a summary for his therapists here.</div>':`
     <h2>Backup and sharing</h2>
     <div class="mute">Recordings stay only on this phone. Save a backup regularly.</div>
@@ -173,6 +176,7 @@ async function openMore(){
   $("#close").onclick=()=>{host.innerHTML="";render()};
   const save=async patch=>{const cur=(await dayGet("GK|"+sheetDay))||{id:"GK|"+sheetDay,child:"GK",day:sheetDay,health:"",fever:false,albuterol:false,note:""};Object.assign(cur,patch);await dayPut(cur);bump()};
   host.querySelectorAll("[data-h]").forEach(b=>b.onclick=async()=>{await save({health:dr.health===b.dataset.h?"":b.dataset.h});openMore()});
+  $("#ns").onchange=e=>lsSet("ns",e.target.checked);
   $("#fev").onchange=e=>save({fever:e.target.checked});
   $("#alb").onchange=e=>save({albuterol:e.target.checked});
   $("#dnote").onchange=e=>save({note:e.target.value.trim()});
